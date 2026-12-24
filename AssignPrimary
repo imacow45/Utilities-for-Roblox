@@ -1,0 +1,173 @@
+--use in command bar
+
+-- Script Name: AutoAssignPrimaryParts
+-- Location: Command Bar (Studio Edit Mode)
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Selection = game:GetService("Selection")
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
+
+local DEBUG = true
+local OVERWRITE_EXISTING = false -- Set to true if you want to re-evaluate models that already have a PrimaryPart
+local USE_SELECTION_IF_ANY = true -- If you have Models selected in Explorer, process those; otherwise scan ReplicatedStorage.PetParts
+
+local SOCKET_NAMES = {
+	HeadSocket = true,
+	LimbsSocket = true,
+	NeckSocket = true,
+	EyesSocket = true,
+	EarsSocket = true,
+	NoseSocket = true,
+	MouthSocket = true,
+	CheeksSocket = true,
+	HornsSocket = true,
+	BodySocket = true,
+}
+
+local PREFERRED_NAMES = {
+	Root = 1,
+	HumanoidRootPart = 2,
+	Primary = 3,
+}
+
+local IGNORED_NAMES = {
+	Outline = true,
+	Pupil = true,
+	Highlight1 = true,
+	Highlight2 = true,
+}
+
+local function DebugLog(msg)
+	if DEBUG then
+		print("[AutoAssignPrimaryParts] " .. tostring(msg))
+	end
+end
+
+local function DebugWarn(msg)
+	if DEBUG then
+		warn("[AutoAssignPrimaryParts] " .. tostring(msg))
+	end
+end
+
+local function CountMatchingSockets(part)
+	local count = 0
+	if not part then
+		return 0
+	end
+	for _, child in ipairs(part:GetChildren()) do
+		if child:IsA("Attachment") and SOCKET_NAMES[child.Name] then
+			count = count + 1
+		end
+	end
+	return count
+end
+
+local function PickBestPrimaryPart(model)
+	if not model or not model:IsA("Model") then
+		return nil
+	end
+	
+	local bestNamePart = nil
+	local bestNameRank = math.huge
+	
+	local bestSocketPart = nil
+	local bestSocketCount = 0
+	
+	local largestPart = nil
+	local largestVolume = -1
+	
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") and not IGNORED_NAMES[desc.Name] then
+			-- 1. Check preferred anchor names
+			local nameRank = PREFERRED_NAMES[desc.Name]
+			if nameRank and nameRank < bestNameRank then
+				bestNameRank = nameRank
+				bestNamePart = desc
+			end
+			
+			-- 2. Check for Pet Hatchery attachment sockets
+			local socketCount = CountMatchingSockets(desc)
+			if socketCount > bestSocketCount then
+				bestSocketCount = socketCount
+				bestSocketPart = desc
+			end
+			
+			-- 3. Track largest volume as fallback
+			local size = desc.Size
+			local volume = size.X * size.Y * size.Z
+			if volume > largestVolume then
+				largestVolume = volume
+				largestPart = desc
+			end
+		end
+	end
+	
+	if bestNamePart then
+		return bestNamePart, "preferred name"
+	end
+	if bestSocketPart and bestSocketCount > 0 then
+		return bestSocketPart, "has " .. tostring(bestSocketCount) .. " socket(s)"
+	end
+	if largestPart then
+		return largestPart, "largest volume"
+	end
+	
+	return nil, "no valid BasePart found"
+end
+
+-- Gather target models
+local targetModels = {}
+local selected = Selection:Get()
+
+if USE_SELECTION_IF_ANY and selected and #selected > 0 then
+	for _, item in ipairs(selected) do
+		if item and item:IsA("Model") then
+			table.insert(targetModels, item)
+		end
+	end
+end
+
+if #targetModels == 0 then
+	local partsRoot = ReplicatedStorage:FindFirstChild("PetParts")
+	if not partsRoot then
+		DebugWarn("No Models selected and ReplicatedStorage.PetParts was not found.")
+		return
+	end
+	for _, desc in ipairs(partsRoot:GetDescendants()) do
+		if desc:IsA("Model") then
+			table.insert(targetModels, desc)
+		end
+	end
+end
+
+if #targetModels == 0 then
+	DebugWarn("No Models found to process.")
+	return
+end
+
+ChangeHistoryService:SetWaypoint("BeforeAutoAssignPrimaryParts")
+
+local assignedCount = 0
+local skippedCount = 0
+local failedCount = 0
+
+for _, model in ipairs(targetModels) do
+	if model.PrimaryPart and not OVERWRITE_EXISTING then
+		skippedCount = skippedCount + 1
+		DebugLog("Skipped '" .. model:GetFullName() .. "' (PrimaryPart already set to '" .. model.PrimaryPart.Name .. "').")
+		continue
+	end
+	
+	local chosen, reason = PickBestPrimaryPart(model)
+	if chosen then
+		model.PrimaryPart = chosen
+		assignedCount = assignedCount + 1
+		DebugLog("Assigned '" .. chosen.Name .. "' as PrimaryPart for '" .. model:GetFullName() .. "' (" .. reason .. ").")
+	else
+		failedCount = failedCount + 1
+		DebugWarn("Could not assign PrimaryPart for '" .. model:GetFullName() .. "' (" .. tostring(reason) .. ").")
+	end
+end
+
+ChangeHistoryService:SetWaypoint("AfterAutoAssignPrimaryParts")
+DebugLog("Done! Assigned: " .. tostring(assignedCount) .. " | Skipped: " .. tostring(skippedCount) .. " | Failed: " .. tostring(failedCount))
