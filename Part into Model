@@ -1,0 +1,64 @@
+-- Script Name: WrapSelectedPartsAsModels
+-- Location: Command Bar (Studio Edit Mode)
+
+local Selection = game:GetService("Selection")
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
+
+local DEBUG = true
+local SET_PET_HATCHERY_FLAGS = true
+
+local function DebugLog(message)
+	if DEBUG then
+		print("[WrapSelectedPartsAsModels] " .. tostring(message))
+	end
+end
+
+local selected = Selection:Get()
+if not selected or #selected == 0 then
+	warn("[WrapSelectedPartsAsModels] Select one or more Parts, MeshParts, or UnionOperations first.")
+	return
+end
+
+ChangeHistoryService:SetWaypoint("BeforeWrapPartsAsModels")
+
+local wrappedModels = {}
+local skippedCount = 0
+
+for _, item in ipairs(selected) do
+	if item and item:IsA("BasePart") then
+		local parent = item.Parent
+		if not parent then
+			skippedCount = skippedCount + 1
+			warn("[WrapSelectedPartsAsModels] Skipped '" .. item.Name .. "' because it has no Parent.")
+			continue
+		end
+		
+		local originalName = item.Name
+		local model = Instance.new("Model")
+		model.Name = originalName
+		model.Parent = parent
+		
+		item.Parent = model
+		model.PrimaryPart = item
+		
+		if SET_PET_HATCHERY_FLAGS then
+			item.CanCollide = false
+			item.CanTouch = false
+			item.CanQuery = false
+			item.Massless = true
+		end
+		
+		table.insert(wrappedModels, model)
+		DebugLog("Wrapped '" .. originalName .. "' (" .. item.ClassName .. ") into Model '" .. model.Name .. "'.")
+	else
+		skippedCount = skippedCount + 1
+		if item then
+			DebugLog("Skipped non-BasePart '" .. item.Name .. "' (" .. item.ClassName .. ").")
+		end
+	end
+end
+
+Selection:Set(wrappedModels)
+ChangeHistoryService:SetWaypoint("AfterWrapPartsAsModels")
+
+DebugLog("Done. Wrapped " .. tostring(#wrappedModels) .. " item(s); skipped " .. tostring(skippedCount) .. ".")
