@@ -1,0 +1,131 @@
+-- Script Name: MirrorSelectedSockets
+-- Location: Command Bar (Studio Edit Mode)
+
+local Selection = game:GetService("Selection")
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
+
+local DEBUG = true
+local MIRROR_AXIS = "X" -- "X", "Y", or "Z" (X is standard for left/right symmetry)
+local OVERWRITE_EXISTING = false
+
+local function DebugLog(msg)
+	if DEBUG then
+		print("[MirrorSelectedSockets] " .. tostring(msg))
+	end
+end
+
+local function DebugWarn(msg)
+	if DEBUG then
+		warn("[MirrorSelectedSockets] " .. tostring(msg))
+	end
+end
+
+local function BuildPartnerName(name)
+	-- Swap explicit _L/_R or Left/Right suffixes first
+	if string.match(name, "_L$") then
+		return string.gsub(name, "_L$", "_R")
+	elseif string.match(name, "_R$") then
+		return string.gsub(name, "_R$", "_L")
+	elseif string.match(name, "Left$") then
+		return string.gsub(name, "Left$", "Right")
+	elseif string.match(name, "Right$") then
+		return string.gsub(name, "Right$", "Left")
+	end
+
+	-- Otherwise append _R or _L based on sign
+	return name .. "_Mirrored"
+end
+
+local function MirrorCFrameAcrossAxis(cf, axis)
+	local pos = cf.Position
+	local right = cf.XVector
+	local up = cf.YVector
+	local back = cf.ZVector
+
+	if axis == "X" then
+		local mirroredPos = Vector3.new(-pos.X, pos.Y, pos.Z)
+		-- Reflect basis vectors across the YZ plane (normal = X)
+		local r = Vector3.new(-right.X, right.Y, right.Z)
+		local u = Vector3.new(-up.X, up.Y, up.Z)
+		local b = Vector3.new(-back.X, back.Y, back.Z)
+		return CFrame.fromMatrix(mirroredPos, r, u, b)
+	elseif axis == "Y" then
+		local mirroredPos = Vector3.new(pos.X, -pos.Y, pos.Z)
+		local r = Vector3.new(right.X, -right.Y, right.Z)
+		local u = Vector3.new(up.X, -up.Y, up.Z)
+		local b = Vector3.new(back.X, -back.Y, back.Z)
+		return CFrame.fromMatrix(mirroredPos, r, u, b)
+	else
+		local mirroredPos = Vector3.new(pos.X, pos.Y, -pos.Z)
+		local r = Vector3.new(right.X, right.Y, -right.Z)
+		local u = Vector3.new(up.X, up.Y, -up.Z)
+		local b = Vector3.new(back.X, back.Y, -back.Z)
+		return CFrame.fromMatrix(mirroredPos, r, u, b)
+	end
+end
+
+local selected = Selection:Get()
+if not selected or #selected == 0 then
+	DebugWarn("Select one or more Attachment sockets first.")
+	return
+end
+
+ChangeHistoryService:SetWaypoint("BeforeMirrorSockets")
+
+local created = {}
+local updated = 0
+local skipped = 0
+
+for _, item in ipairs(selected) do
+	if not item or not item:IsA("Attachment") then
+		skipped = skipped + 1
+		continue
+	end
+
+	local parent = item.Parent
+	if not parent or not parent:IsA("BasePart") then
+		DebugWarn("Skipped '" .. item.Name .. "' because its parent is not a BasePart.")
+		skipped = skipped + 1
+		continue
+	end
+
+	local partnerName = BuildPartnerName(item.Name)
+	local existing = parent:FindFirstChild(partnerName)
+
+	if existing and not existing:IsA("Attachment") then
+		DebugWarn("Skipped '" .. item.Name .. "' because '" .. partnerName .. "' already exists and is not an Attachment.")
+		skipped = skipped + 1
+		continue
+	end
+
+	if existing and not OVERWRITE_EXISTING then
+		DebugLog("Skipped '" .. item.Name .. "' ('" .. partnerName .. "' already exists; set OVERWRITE_EXISTING = true to replace).")
+		skipped = skipped + 1
+		continue
+	end
+
+	local partner = existing or Instance.new("Attachment")
+	partner.Name = partnerName
+	partner.Parent = parent
+	partner.CFrame = MirrorCFrameAcrossAxis(item.CFrame, MIRROR_AXIS)
+
+	-- Copy attributes (such as AllowedTags) from source socket
+	for attrName, attrValue in pairs(item:GetAttributes()) do
+		partner:SetAttribute(attrName, attrValue)
+	end
+
+	if existing then
+		updated = updated + 1
+		DebugLog("Updated '" .. partnerName .. "' on " .. parent:GetFullName())
+	else
+		table.insert(created, partner)
+		DebugLog("Created '" .. partnerName .. "' on " .. parent:GetFullName())
+	end
+end
+
+if #created > 0 then
+	Selection:Set(created)
+end
+
+ChangeHistoryService:SetWaypoint("AfterMirrorSockets")
+DebugLog("Done. Created: " .. tostring(#created) .. " | Updated: " .. tostring(updated) .. " | Skipped: " .. tostring(skipped))
